@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#fff9f7">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#151128">
+<link rel="manifest" href="/static/manifest.webmanifest">
+<link rel="icon" href="/static/icon-32.png" sizes="32x32" type="image/png">
+<link rel="icon" href="/static/taskvi.svg" type="image/svg+xml" sizes="any">
+<link rel="apple-touch-icon" href="/static/icon-180.png">
+<meta name="apple-mobile-web-app-title" content="Task VI">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<script defer src="/static/install.js"></script>
+<title>Task VI · Your shared city</title>
+<link rel="stylesheet" href="/static/leaflet.css">
+<link rel="stylesheet" href="/static/maplibre-gl.css">
+<link rel="stylesheet" href="/static/style.css">
+<body>
+{% macro csrf() %}<input type="hidden" name="csrf" value="{{session.csrf}}">{% endmacro %}
+{% macro install() %}
+<details id="installPanel">
+<summary>Install Task VI</summary>
+<p id="installHelp"></p>
+<button id="installApp" type="button" hidden>Install app</button>
+</details>
+{% endmacro %}
+<header><strong>TASK <i>VI</i></strong>
+{% if mode == 'map' %}
+<a href="#stats" id="bond" aria-label="Relationship stats">
+<span class="pinkHeart" aria-hidden="true">♥︎</span>
+<span class="bondLabel"><span id="levelName">Relationship</span><span class="track"><span></span></span></span>
+<span id="rank">…</span></a>
+<a id="backMap" href="#">← Map</a>
+<button id="newTask">＋ New task</button>{% endif %}
+{% if mode in ['waiting','map'] %}<a class="accountLink" href="/account">Account</a>
+{% elif mode == 'account' %}<a class="accountLink" href="/">← Back</a><form action="/logout" method="post">{{csrf()}}<button class="text">Sign out</button></form>{% endif %}</header>
+{% if mode == 'map' %}
+<div id="map"></div>
+<div id="statsPage" hidden>
+  <div class="bondHero">
+    <small>Relationship stats</small>
+    <h1>{{users[0].name}} + {{users[1].name}}</h1>
+    <div id="levelTitle"></div>
+    <div class="track"><span></span></div>
+    <p id="progressText"></p>
+  </div>
+  <div id="totals"></div>
+  <h2>By partner</h2>
+  <div id="partners">
+    {% for user in users %}<div data-partner="{{user.id}}"><b>{{user.name}}</b><p></p></div>{% endfor %}
+  </div>
+  <div id="penalties"></div>
+  <h2>Completed tasks</h2>
+  <div id="history"></div>
+</div>
+<aside>
+<button id="tally" aria-haspopup="dialog" aria-controls="board" aria-expanded="false">
+<span class="burger" aria-hidden="true"></span>
+<span>Tasks <span id="counts"></span></span>
+</button></aside>
+<dialog id="board" aria-labelledby="boardTitle">
+<button class="close" aria-label="Close">×</button>
+<small title="{{home.label}}">{{home.label.split(',')[0]}} · Mission log</small><h2 id="boardTitle"></h2><div id="rows"></div>{{install()}}
+</dialog>
+<dialog id="editor" aria-labelledby="editorTitle">
+<button class="close" aria-label="Close">×</button>
+<small>For {{users[2-session.uid].name}}</small><h2 id="editorTitle">New task</h2>
+<form id="createTask">{{csrf()}}
+<label>Task<input name="title" required maxlength="140" placeholder="Pick up groceries" autocomplete="off"></label>
+<label>Description (optional)<textarea name="description" rows="2" maxlength="500" placeholder="Add details for your partner"></textarea></label>
+<label>Time limit
+<select id="timing">
+<option value="forever">Forever · No deadline</option>
+<option value="late">Due by · Keep open if late</option>
+<option value="expire">Expires · Close if missed</option>
+</select></label>
+<div id="deadlineFields" hidden>
+<label>Deadline (your local time)<input type="datetime-local" id="deadline"></label>
+<p id="deadlineHelp"></p>
+</div>
+<label>Waypoint<input id="destination" placeholder="Search nearby places or streets" autocomplete="off" maxlength="120"></label>
+<div id="suggestions" aria-live="polite"></div>
+<button type="button" id="place">Pick on map</button>
+<button class="primary">Create task</button>
+</form></dialog>
+<div id="picker" hidden><span>Move the map under the pin</span><button id="cancelPick">Cancel</button><button id="usePoint" class="primary">Use spot</button></div>
+<div id="notice" role="alert" hidden></div>
+<script src="/static/leaflet.js"></script>
+<script src="/static/maplibre-gl.js"></script>
+<script src="/static/theme.js"></script>
+<script>
+const center = [{{home.lat}}, {{home.lon}}];
+let raster, vector, timer, switched = false;
+function fallback() {
+  if (switched) return;
+  switched = true;
+  clearTimeout(timer);
+  if (vector) vector.remove();
+  const map = raster = L.map('map',{zoomControl:false}).setView(center,16);
+  L.control.zoom({position:'bottomleft'}).addTo(map);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
+    maxZoom:19, attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'
+  }).addTo(map);
+  L.marker(center,{icon:L.divIcon({className:'heart',html:'♥',iconSize:[42,42]}),title:'Our location'}).addTo(map);
+  window.dispatchEvent(new Event('mapfallback'));
+}
+try {
+  const locationPoint = [center[1],center[0]];
+  vector = new maplibregl.Map({container:'map',center:locationPoint,zoom:15,attributionControl:false,
+    style:'https://tiles.openfreemap.org/styles/positron'});
+  followMapTheme(vector);
+  vector.addControl(new maplibregl.AttributionControl({compact:true}),'bottom-right');
+  vector.addControl(new maplibregl.NavigationControl({showCompass:false}),'bottom-left');
+  const pin = document.createElement('div');
+  pin.className='heart';
+  pin.textContent='♥';
+  pin.title='Our location';
+  new maplibregl.Marker({element:pin}).setLngLat(locationPoint).addTo(vector);
+  timer = setTimeout(fallback,12000);
+  vector.on('render', function checkMap() {
+    if (vector.getSource('openmaptiles') && vector.queryRenderedFeatures().some(f => f.source==='openmaptiles')) {
+      clearTimeout(timer);
+      vector.off('render', checkMap);
+    }
+  });
+} catch { fallback(); }
+</script>
+<script src="/static/stats.js"></script>
+<script src="/static/tasks.js"></script>
+{% else %}
+<main>
+<section aria-hidden="true">
+<svg viewBox="0 0 480 560" preserveAspectRatio="xMidYMid slice">
+<defs>
+<linearGradient id="sky" x2="0" y2="1"><stop stop-color="#492b91"/><stop offset=".48" stop-color="#ff648d"/><stop offset=".72" stop-color="#ffb275"/><stop offset="1" stop-color="#621767"/></linearGradient>
+<linearGradient id="sun" x2="0" y2="1"><stop stop-color="#fff7bb"/><stop offset="1" stop-color="#ff904d"/></linearGradient>
+<path id="leaf" d="M0 0Q70 -72 150 7Q113 -12 94 -10L105 -5L65 -11L73 -6Q40 -12 0 0"/>
+<g id="palm" fill="#190f37"><path d="M-13 380Q45 120 0 0Q60 95 15 380Z"/>
+{% for a in [-170,-135,-100,-48,-12,26,65,134,165] %}<use href="#leaf" transform="rotate({{a}})"/>{% endfor %}</g>
+</defs>
+<rect width="480" height="560" fill="url(#sky)"/>
+<circle cx="275" cy="272" r="135" fill="url(#sun)"/>
+{% for i in range(9) %}<rect x="138" y="{{268+i*14}}" width="274" height="{{2+i}}" fill="#ff8b79"/>{% endfor %}
+<g fill="#482359">{% for h in [80,111,56,96,145,105,66,58,95,63,109,180,136,75,110,85] %}
+<rect x="{{loop.index0*31}}" y="{{406-h}}" width="32" height="{{h}}"/>
+{% for j in range(2,h//10,3) %}<path stroke="#ff9d92" stroke-width="3" stroke-dasharray="5 4" d="M{{loop.index0*31+4}} {{406-h+j*10}}h21"/>{% endfor %}{% endfor %}</g>
+{% for i in range(22) %}<path stroke="#ffb999" opacity=".65" stroke-width="3" d="M{{175+(i*53)%100}} {{410+i*7}}h{{104-i*3}}"/>{% endfor %}
+<use href="#palm" transform="translate(69 167) scale(1.2)"/><use href="#palm" transform="translate(433 292) scale(-.8 .8)"/>
+<path fill="#190f37" d="M0 478Q180 576 480 506V560H0Z"/>
+</svg>
+</section>
+<article>
+{% if error %}<p role="alert">{{error}}</p>{% endif %}
+<form method="post">{{csrf()}}
+{% if mode == 'account' %}
+<small>Account settings</small><h1>Your account</h1>
+{% if saved %}<p role="status">Changes saved.</p>{% endif %}
+<label>Display name<input name="name" required maxlength="60" autocomplete="name" value="{{request.form.get('name',user.name)}}"></label>
+{% if '@' in user.login %}<p>Choose a new username to replace your previous sign-in.</p>{% endif %}
+<label>Username<input pattern="[^@]+" title="Choose a username without @" name="login" required maxlength="150" autocomplete="username" value="{{request.form.get('login',user.login)}}"></label>
+<label>Current password<input type="password" name="current" required autocomplete="current-password" maxlength="256"></label>
+<details class="passwordFields" {% if request.form.get('new_password') %}open{% endif %}>
+<summary>Change password</summary>
+<label>New password<input type="password" name="new_password" autocomplete="new-password" minlength="8" maxlength="256" placeholder="At least 8 characters"></label>
+<label>Confirm new password<input type="password" name="confirm" autocomplete="new-password" minlength="8" maxlength="256"></label>
+</details>
+<footer>Changing your username or password signs you out on your other devices.</footer>
+<button>Save changes</button>
+{% elif mode == 'location' %}
+<small>01 / 03 &nbsp; · &nbsp; Location</small>
+<h1>Where’s home?</h1>
+<p>Choose the starting point for your shared street map.</p>
+<label>City or postcode<input name="query" required maxlength="120" placeholder="Cardiff or CF11 0SF" value="{{request.form.query}}"></label>
+<button>Find location →</button>
+<footer>Searches go to <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> via Nominatim. Your partner will see this location.</footer>
+{% elif mode == 'choose' %}
+<small>01 / 03 &nbsp; · &nbsp; Location</small><h1>Pick your spot</h1>
+{% for place in options %}<button class="option" name="choice" value="{{loop.index0}}">{{place[0]}}</button>{% endfor %}
+<p><a href="/">Search again</a></p><footer>© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> © <a href="https://carto.com/attributions">CARTO</a></footer>
+{% elif mode in ['setup','join','login'] %}
+{% if mode == 'setup' %}<small>02 / 03 &nbsp; · &nbsp; Account</small><h1>Create your account</h1><p>{{session.place[0]}} · <a href="/">Change</a></p>
+{% elif mode == 'join' %}<small>Partner invitation</small><h1>Join {{users[0].name}}</h1><p>{{home.label}}</p>
+{% else %}<small>Sign in</small><h1>Welcome back</h1>{% endif %}
+{% if mode != 'login' %}<label>Your name<input required name="name" maxlength="60" autocomplete="name" value="{{request.form.name}}"></label>{% endif %}
+<label>Username<input {% if mode != 'login' %}pattern="[^@]+" title="Choose a username without @"{% endif %} required name="login" maxlength="150" autocomplete="username" value="{{request.form.login}}"></label>
+<label>Password<input required type="password" name="password" minlength="8" maxlength="256" autocomplete="{{'current' if mode=='login' else 'new'}}-password" placeholder="At least 8 characters"></label>
+<button>{{dict(setup='Create account',join='Join partner',login='Sign in')[mode]}} →</button>
+{% elif mode == 'waiting' %}
+<small>03 / 03 &nbsp; · &nbsp; Invitation</small><h1>Invite your partner</h1>
+<p>Send this single-use link privately. Your map opens when your partner joins.</p>
+<label>Invitation link<input readonly id="invite" value="{{link}}" onclick="this.select()"></label>
+<button type="button" onclick="copyLink(this)">Copy link</button><p><a href="/">Check if they’ve joined</a></p>
+<script>
+async function copyLink(b){
+const field=document.getElementById('invite');field.select();
+try{await navigator.clipboard.writeText(field.value);b.textContent='Copied!'}
+catch{b.textContent='Select and copy the link above'}}
+setInterval(async()=>{try{const r=await fetch('/');if(!(await r.text()).includes('id="invite"'))location.replace('/')}catch{}},8000)
+</script>
+{% else %}<h1>Invite unavailable</h1><p>This link is invalid or has already been used.</p><a href="/">Go home</a>{% endif %}
+</form>{{install()}}</article></main>
+{% endif %}
+</body></html>

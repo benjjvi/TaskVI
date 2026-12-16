@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<defs>
+<linearGradient id="night" x2=".3" y2="1"><stop stop-color="#331355"/><stop offset="1" stop-color="#0e0c26"/></linearGradient>
+<linearGradient id="sun" x2="0" y2="1"><stop stop-color="#ffcc78"/><stop offset=".52" stop-color="#ff6294"/><stop offset="1" stop-color="#c336bc"/></linearGradient>
+<clipPath id="disc"><circle cx="256" cy="248" r="194"/></clipPath>
+</defs>
+<rect width="512" height="512" fill="url(#night)"/>
+<g clip-path="url(#disc)">
+<circle cx="256" cy="248" r="194" fill="url(#sun)"/>
+<path stroke="#221038" stroke-width="10" d="M0 243H512M0 271H512M0 299H512M0 327H512M0 355H512M0 383H512M0 411H512M0 439H512"/>
+</g>
+<path fill="#221038" stroke="#221038" stroke-width="22" d="M86 159H164L191 300L270 159H347L215 378H148ZM369 159H431L386 378H324Z"/>
+<path fill="#fff9ed" d="M86 151H164L191 292L270 151H347L215 370H148ZM369 151H431L386 370H324Z"/>
+<path fill="#ff3c87" stroke="#20102f" stroke-width="10" d="M274 417L226 373C189 334 244 303 274 337C303 303 359 334 322 373Z"/>
+</svg>

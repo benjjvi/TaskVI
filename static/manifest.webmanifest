@@ -1,0 +1,16 @@
+{
+  "id": "/",
+  "name": "Task VI",
+  "short_name": "Task VI",
+  "description": "Your partner’s tasks, map and relationship progress.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#151128",
+  "background_color": "#151128",
+  "icons": [
+    {"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png"},
+    {"src": "/static/maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}
