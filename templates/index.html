@@ -199,6 +199,16 @@ catch{b.textContent='Select and copy the link above'}}
 setInterval(async()=>{try{const r=await fetch('/');if(!(await r.text()).includes('id="invite"'))location.replace('/')}catch{}},8000)
 </script>
 {% else %}<h1>Invite unavailable</h1><p>This link is invalid or has already been used.</p><a href="/">Go home</a>{% endif %}
-</form>{{install()}}</article></main>
+</form>
+{% if mode == 'account' %}
+<div id="pushPanel" data-key="{{push_key}}" data-csrf="{{session.csrf}}">
+  <h2>Notifications</h2>
+  <p id="pushMessage" role="status">Checking this device…</p>
+  <button id="pushToggle" type="button" hidden>Enable notifications</button>
+  <button id="pushTest" type="button" hidden>Send a test notification</button>
+</div>
+<script defer src="/static/notifications.js"></script>
+{% endif %}
+{{install()}}</article></main>
 {% endif %}
 </body></html>

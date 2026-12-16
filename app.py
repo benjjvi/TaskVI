@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 import certifi
+import notifications
 from flask import Flask, abort, g, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -28,6 +29,7 @@ app.config.update(SECRET_KEY=key.read_bytes(), SESSION_COOKIE_SAMESITE="Lax",
 def db():
     if "db" not in g:
         g.db = sqlite3.connect(app.config["DATABASE"])
+        g.db.execute("PRAGMA foreign_keys=ON")
         g.db.row_factory = sqlite3.Row
     return g.db
 
@@ -64,6 +66,8 @@ def init():
             if "description" not in columns:
                 db().execute("ALTER TABLE tasks ADD COLUMN description TEXT NOT NULL DEFAULT ''")
 
+        notifications.init_push(db())
+
 
 init()
 lock = threading.Lock()
@@ -91,7 +95,7 @@ def protect():
         g.user = db().execute("SELECT * FROM users WHERE id=?", (session["uid"],)).fetchone()
         if not g.user or g.user["version"] != session.get("version", 0):
             session.clear()
-            if request.endpoint == "tasks":
+            if request.endpoint in ("tasks", "push_device"):
                 abort(401)
             return redirect("/")
     session.setdefault("csrf", secrets.token_hex(24))
@@ -114,6 +118,50 @@ def worker():
 @app.get("/favicon.ico")
 def favicon():
     return app.send_static_file("favicon.ico")
+
+
+@app.post("/push/<action>")
+def push_device(action):
+    uid = session.get("uid")
+    if not uid:
+        abort(401)
+    try:
+        subscription = notifications.validate_subscription(json.loads(request.form["subscription"]))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        abort(400)
+    endpoint = subscription["endpoint"]
+    device = db().execute("SELECT * FROM devices WHERE endpoint=? AND uid=?", (endpoint, uid)).fetchone()
+    if action == "status":
+        if device:
+            session["device"] = device["id"]
+        return {"enabled": bool(device)}
+    if action == "subscribe":
+        with db():
+            db().execute("BEGIN IMMEDIATE")
+            previous = session.get("device")
+            db().execute("DELETE FROM devices WHERE endpoint=? OR (id=? AND uid=?)",
+                         (endpoint, previous, uid))
+            subject = "https://" + (app.config["SERVER_NAME"] or request.host.split(":")[0])
+            cursor = db().execute("INSERT INTO devices(uid,endpoint,subscription,subject) VALUES(?,?,?,?)",
+                                  (uid, endpoint, json.dumps(subscription), subject))
+            session["device"] = cursor.lastrowid
+        return {"enabled": True}
+    if action == "unsubscribe":
+        with db():
+            db().execute("DELETE FROM devices WHERE uid=? AND endpoint=?", (uid, endpoint))
+        session.pop("device", None)
+        return {"enabled": False}
+    if action != "test" or not device:
+        abort(404)
+    private = db().execute("SELECT private_key FROM push_settings").fetchone()[0]
+    data = json.dumps(dict(title="Task VI", body="Notifications are working on this device.",
+                           path="/account", tag="test"))
+    status = notifications.send(device, data, private, 120)
+    if status in (404, 410):
+        with db():
+            db().execute("DELETE FROM devices WHERE id=?", (device["id"],))
+        return {"enabled": False, "sent": False}
+    return {"enabled": True, "sent": 200 <= status < 300}
 
 
 @app.route("/tasks", methods=["GET", "POST"])
@@ -142,10 +190,13 @@ def tasks(task_id=None):
                     deadline = request.form.get("deadline", type=int)
                     if deadline is None or not current_time() < deadline <= 253402300799:
                         abort(400, "Choose a future deadline.")
-                db().execute("""
+                created = db().execute("""
                     INSERT INTO tasks(title,lat,lon,assignee,description,deadline,expires)
                     VALUES(?,?,?,?,?,?,?)
                 """, (title, lat, lon, 3 - uid, description, deadline, timing == "expire"))
+                notifications.reset_reminder(db())
+                notifications.enqueue(db(), [3 - uid], g.user["name"] + " set you a task", title,
+                                      f"/#task-{created.lastrowid}", f"task-{created.lastrowid}")
             else:
                 done = request.form.get("done")
                 if done not in ("0", "1"):
@@ -167,6 +218,28 @@ def tasks(task_id=None):
                 db().execute("""
                     UPDATE tasks SET done_by=?, submitted_at=?, confirmed_at=? WHERE id=?
                 """, (uid if done == "1" else None, submitted, confirmed, task_id))
+                topic = f"task-{task_id}"
+                if done == "0":
+                    db().execute("DELETE FROM deliveries WHERE topic=?", (topic,))
+                elif task["done_by"] != uid:
+                    if uid == task["assignee"]:
+                        notifications.enqueue(db(), [3 - uid], g.user["name"] + " finished a task",
+                                              "Review " + task["title"], "/#" + topic, topic)
+                    else:
+                        snapshot = task_list(uid)
+                        completed = sum(item["status"] == "confirmed" for item in snapshot)
+                        active = sum(item["status"] in ("open", "reported") for item in snapshot)
+                        points = completed - sum(item["penalty"] for item in snapshot)
+                        label = "point" if abs(points) == 1 else "points"
+                        notifications.enqueue(db(), [1, 2], "Confirmed · " + task["title"],
+                                              f"{completed} done · {active} open · {points} relationship {label}",
+                                              "/#stats", topic)
+        # Commit first so delivery failures never roll back the task.
+        notifications.deliver(db())
+    return task_list(uid)
+
+
+def task_list(uid):
     rows = db().execute("""
         SELECT t.id, t.title, t.description, t.confirmed_at, t.assignee AS partner_id, t.lat, t.lon, a.name AS assignee, s.name AS sender,
                t.assignee = ? AS incoming, t.deadline, t.expires, t.submitted_at,
@@ -199,7 +272,8 @@ def account():
 
     def page(error=None):
         return render_template("index.html", mode="account", user=user, error=error,
-                               saved=session.pop("account_saved", False))
+                               saved=session.pop("account_saved", False),
+                               push_key=db().execute("SELECT public_key FROM push_settings").fetchone()[0])
 
     if request.method == "GET":
         return page()
@@ -230,6 +304,9 @@ def account():
             if not updated.rowcount:
                 session.clear()
                 return redirect("/")
+            if version != user["version"]:
+                db().execute("DELETE FROM devices WHERE uid=? AND id!=?",
+                             (user["id"], session.get("device", -1)))
     except sqlite3.IntegrityError:
         return page("That username is taken.")
     session.update(version=version, account_saved=True)
@@ -238,6 +315,9 @@ def account():
 
 @app.post("/logout")
 def logout():
+    with db():
+        db().execute("DELETE FROM devices WHERE uid=? AND id=?",
+                     (session.get("uid"), session.get("device")))
     session.clear()
     return redirect("/")
 
@@ -317,6 +397,8 @@ def index(token=None):
                     db().execute("INSERT INTO home VALUES(1,?,?,?,?)",
                                  (*session["place"], secrets.token_urlsafe(32)))
                 db().execute("INSERT INTO users(id,name,login,hash) VALUES(?,?,?,?)", (uid, name, login, digest))
+                if token:
+                    notifications.reset_reminder(db())
         except sqlite3.IntegrityError:
             if not token:
                 return redirect("/")

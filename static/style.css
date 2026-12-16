@@ -270,3 +270,9 @@ header:has(form[action="/logout"]) .accountLink {margin-left:auto;margin-right:2
 #installPanel p {font-size:14px;margin:10px 0}
 #installApp {margin-top:12px;background:#ff8aaf;color:#20102f}
 #installApp[hidden],#installPanel[hidden] {display:none}
+#pushPanel {border-top:1px solid var(--border);margin-top:24px;padding-top:16px}
+#pushPanel p {font-size:14px;margin:8px 0}
+#pushPanel button {margin-top:10px;padding:13px}
+#pushPanel button[hidden] {display:none}
+#pushTest {background:var(--field);color:var(--ink);border:1px solid var(--border)}
+#pushPanel button:disabled {opacity:.6;cursor:wait}

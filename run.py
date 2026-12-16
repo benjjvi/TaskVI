@@ -4,7 +4,7 @@ from collections import defaultdict, deque
 from ipaddress import IPv4Interface, IPv4Network, ip_address
 import secrets
 import socket
-from threading import Lock
+from threading import Lock, Thread
 from time import monotonic
 
 import psutil
@@ -58,6 +58,17 @@ def configure(interface):
         return redirect("/")
 
 
+def reminder_loop():
+    from send_reminders import run_once
+    from time import sleep
+    while True:
+        try:
+            run_once()
+        except Exception:
+            app.logger.exception("Reminder check failed")
+        sleep(300)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", help="Choose a private IP assigned to this computer")
@@ -104,6 +115,7 @@ def main():
     print("First phone — private setup link" if fresh else "Open on either phone to sign in")
     print(url, "\n\nPress Ctrl+C to stop.\n", flush=True)
     if args.https:
+        Thread(target=reminder_loop, daemon=True).start()
         try:
             server.serve()
         finally:

@@ -23,3 +23,28 @@ from taskvi_wsgi import application
 6. Open the URL printed in step 3. Install the PWA from your hosted HTTPS address on each phone. For later sign-ins use the site root.
 
 PythonAnywhere manages the server process. Reload from the Web tab after code changes. The console command only prints the URL. Initial city search uses nominatim.openstreetmap.org and requires outbound access from your hosting plan.
+
+## Phone notifications
+
+Upload the updated Python files (including notifications.py and send_reminders.py), templates, static folder and requirements-pa.txt. Keep the existing instance directory. Run the following in a Bash console and reload the app from the Web tab.
+
+```bash
+cd ~/TaskVI
+workon taskvi
+pip install -r requirements-pa.txt
+python send_reminders.py
+```
+
+The app stores its Web Push signing keys, device registrations and delivery queue in the same private SQLite database as your tasks. Keep this database across updates. By default the VAPID contact is the HTTPS site origin. To supply a contact address, set TASKVI_VAPID_SUBJECT to a mailto URI in both the web app and scheduled task environments.
+
+In **Tasks**, add an hourly scheduled task using this command, replacing USERNAME with the account name in both paths.
+
+```bash
+/home/USERNAME/.virtualenvs/taskvi/bin/python /home/USERNAME/TaskVI/send_reminders.py
+```
+
+Use the same TASKVI_DATA directory for the scheduler and website if you changed the default. PythonAnywhere offers hourly tasks on paid accounts. On plans with daily scheduling, reminders go out on the first scheduled check after they become due. The host needs outbound HTTPS access to web.push.apple.com and fcm.googleapis.com.
+
+Task assignment, review and confirmation trigger immediate delivery attempts. Confirmation sends both partners the completed and open totals and current relationship points. The scheduled job retries temporary delivery failures for up to 24 hours and checks for inactivity. A new pair or existing pair upgrading starts with a random 48–96 hour delay. Each new task or reminder resets that delay.
+
+Open the installed app on each phone, sign in, then use **Account → Notifications → Enable notifications**. Allow the system prompt and tap **Send a test notification**. Use the Home Screen app on iOS 16.4 or later and the Chrome-installed app on Android. Notification previews can include task titles and names. Signing out disconnects the device. Enable notifications again after signing back in.

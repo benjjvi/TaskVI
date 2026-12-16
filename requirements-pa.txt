@@ -1,2 +1,3 @@
 Flask==3.1.3
 certifi==2026.11.20
+pywebpush==2.1.2

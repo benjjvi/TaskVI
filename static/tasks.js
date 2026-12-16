@@ -326,5 +326,35 @@
   watchZoom();
   setInterval(()=>{if (!document.hidden) sync();},5000);
   document.addEventListener('visibilitychange',()=>{if (!document.hidden) sync();});
-  sync();
+  async function openNotification() {
+    const hash = location.hash;
+    if (hash !== '#new-task' && !/^#task-\d+$/.test(hash)) return;
+    history.replaceState(null, '', '/');
+    if (hash === '#new-task') {
+      el('newTask').click();
+      return;
+    }
+    await sync();
+    const task = tasks.find(item => item.id === Number(hash.slice(6)));
+    if (task && ['open','reported'].includes(task.status)) {
+      pan([task.lat, task.lon]);
+      showBoard([task]);
+    } else {
+      showBoard();
+    }
+  }
+  navigator.serviceWorker?.addEventListener('message', event => {
+    if (event.data?.type !== 'notification') return;
+    if (event.data.hash === location.hash) {
+      sync();
+      return;
+    }
+    location.hash = event.data.hash;
+  });
+  window.addEventListener('hashchange', openNotification);
+  if (location.hash.startsWith('#task-')) openNotification();
+  else {
+    sync();
+    openNotification();
+  }
 })();

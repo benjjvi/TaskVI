@@ -51,3 +51,7 @@ Run `.venv/bin/python run.py --https` from the project directory. This uses port
 5. The installed app needs a connection to the server for tasks and stats. The offline page and app icons are cached locally. Private account pages and task responses stay out of the offline cache.
 
 The launcher prints the certificate expiry date. For renewal, stop the HTTPS server, rename its tls-IP directory inside instance, then restart with --https. Transfer and trust the replacement public certificate and remove the previous trust profile on each phone. Changing the server IP also requires trusting the new certificate and reinstalling the app from its new address.
+
+## Phone notifications
+
+With the updated dependencies installed, launch with `.venv/bin/python run.py --https`. Each partner can enable push alerts and send a test from Account → Notifications inside their installed app. The HTTPS launcher checks reminders every five minutes while running. For hosted deployment, follow the [PythonAnywhere notification setup](PYTHONANYWHERE.md#phone-notifications).
