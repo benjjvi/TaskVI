@@ -37,7 +37,9 @@ python send_reminders.py
 
 The app stores its Web Push signing keys, device registrations and delivery queue in the same private SQLite database as your tasks. Keep this database across updates. By default the VAPID contact is the HTTPS site origin. To supply a contact address, set TASKVI_VAPID_SUBJECT to a mailto URI in both the web app and scheduled task environments.
 
-In **Tasks**, add an hourly scheduled task using this command, replacing USERNAME with the account name in both paths.
+For the free benjjvi.pythonanywhere.com deployment, GitHub Actions checks for due reminders and retries hourly at minute 23. In the hosted WSGI file, after importing the application, set `application.config["REMINDER_REPO"] = "benjjvi/TaskVI"` and reload. The endpoint is disabled by default. It verifies a short-lived GitHub identity token for this site's URL and accepts only the reminders workflow on main. No database credentials or push keys go to GitHub. To verify it, use **Actions → Task VI reminders → Run workflow** on main and check for HTTP 204. GitHub can pause schedules after 60 days of repository inactivity. Re-enable the workflow in Actions if needed.
+
+Alternatively, if your plan supports **Tasks**, add an hourly scheduled task using this command, replacing USERNAME with the account name in both paths. Only one scheduler is needed.
 
 ```bash
 /home/USERNAME/.virtualenvs/taskvi/bin/python /home/USERNAME/TaskVI/send_reminders.py

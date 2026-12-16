@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 import certifi
+import jwt
 import notifications
 from flask import Flask, abort, g, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -89,7 +90,7 @@ def search(query):
 
 @app.before_request
 def protect():
-    if request.endpoint in ("static", "worker", "favicon"):
+    if request.endpoint in ("static", "worker", "favicon", "check_reminders"):
         return
     if "uid" in session:
         g.user = db().execute("SELECT * FROM users WHERE id=?", (session["uid"],)).fetchone()
@@ -118,6 +119,39 @@ def worker():
 @app.get("/favicon.ico")
 def favicon():
     return app.send_static_file("favicon.ico")
+
+
+GITHUB_ISSUER = "https://token.actions.githubusercontent.com"
+github_keys = jwt.PyJWKClient(GITHUB_ISSUER + "/.well-known/jwks", timeout=8)
+
+
+@app.post("/jobs/reminders")
+def check_reminders():
+    # Disabled unless the host opts in. This route only accepts a signed job
+    # identity, never a browser session or caller-provided notification data.
+    repo = app.config.get("REMINDER_REPO")
+    if not repo:
+        abort(404)
+    auth = request.authorization
+    if not auth or auth.type != "bearer" or not auth.token:
+        abort(401)
+    try:
+        key = github_keys.get_signing_key_from_jwt(auth.token)
+        claims = jwt.decode(auth.token, key.key, algorithms=["RS256"],
+                            issuer=GITHUB_ISSUER, audience=f"https://{request.host}/jobs/reminders",
+                            options={"require": ["exp", "iat"]})
+    except jwt.PyJWKClientConnectionError:
+        abort(503)
+    except jwt.PyJWTError:
+        abort(401)
+    if (claims.get("repository") != repo
+            or claims.get("workflow_ref") != f"{repo}/.github/workflows/reminders.yml@refs/heads/main"
+            or claims.get("ref") != "refs/heads/main"
+            or claims.get("event_name") not in ("schedule", "workflow_dispatch")):
+        abort(403)
+    notifications.schedule_reminders(db())
+    notifications.deliver(db())
+    return "", 204
 
 
 @app.post("/push/<action>")

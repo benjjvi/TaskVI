@@ -1,0 +1,30 @@
+name: Task VI reminders
+
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+
+jobs:
+  check:
+    if: github.repository == 'benjjvi/TaskVI' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ask Task VI to process due reminders and retries
+        env:
+          ENDPOINT: https://benjjvi.pythonanywhere.com/jobs/reminders
+        run: |
+          set -euo pipefail
+          token=$(curl -fsS --get --data-urlencode "audience=$ENDPOINT" \
+            -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er '.value')
+          echo "::add-mask::$token"
+          status=$(curl -sS --max-time 60 --retry 2 --retry-max-time 95 \
+            -X POST -H "Authorization: Bearer $token" \
+            -o /dev/null -w '%{http_code}' "$ENDPOINT")
+          echo "Reminder check returned HTTP $status"
+          test "$status" = 204

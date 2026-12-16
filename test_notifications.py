@@ -1,15 +1,17 @@
 import json
 import secrets
+import time
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from cryptography.hazmat.primitives.asymmetric import ec
+import jwt
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from requests import Response
 
 import notifications
-from app import app, db, init
+from app import app, db, init, github_keys, GITHUB_ISSUER
 from send_reminders import run_once
 
 
@@ -45,6 +47,37 @@ class NotificationTests(unittest.TestCase):
 
     def create(self):
         return self.post(1, "/tasks", title="Groceries", lat=51, lon=-3)
+
+    @patch("notifications.send", return_value=201)
+    def test_signed_reminder_job(self, send):
+        client = app.test_client()
+        path = "/jobs/reminders"
+        self.assertEqual(client.post(path).status_code, 404)
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        repo = "owner/TaskVI"
+        claims = dict(iss=GITHUB_ISSUER, aud="https://localhost" + path,
+                      iat=int(time.time()), exp=int(time.time()) + 300,
+                      repository=repo, event_name="schedule", ref="refs/heads/main",
+                      workflow_ref=repo + "/.github/workflows/reminders.yml@refs/heads/main")
+
+        def check(**changes):
+            token = jwt.encode(dict(claims, **changes), key, algorithm="RS256", headers={"kid": "test"})
+            return client.post(path, headers={"Authorization": "Bearer " + token}).status_code
+
+        with patch.dict(app.config, REMINDER_REPO=repo), patch.object(github_keys, "get_signing_key") as lookup:
+            lookup.return_value.key = key.public_key()
+            with app.app_context(), db():
+                db().execute("UPDATE push_settings SET next_reminder=1")
+            self.assertEqual(self.post(1, path).status_code, 401)
+            self.assertEqual(check(aud="other"), 401)
+            self.assertEqual(check(exp=1), 401)
+            self.assertEqual(check(repository="other/repo"), 403)
+            self.assertEqual(check(workflow_ref="other"), 403)
+            self.assertEqual(check(event_name="pull_request"), 403)
+            self.assertFalse(send.called)
+            self.assertEqual(check(), 204)
+            self.assertEqual(check(event_name="workflow_dispatch"), 204)
+            self.assertEqual(send.call_count, 2)
 
     @patch("notifications.send", return_value=201)
     def test_recipients_and_reminders(self, send):
